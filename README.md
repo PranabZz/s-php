@@ -65,7 +65,19 @@ php do middleware AdminOnly      # Scaffold app/Middleware/AdminOnly.php
 php do job SendReport            # Scaffold app/Jobs/SendReport.php
 php do views posts/index         # Scaffold app/views/posts/index.php
 php do migration create_posts    # Scaffold timestamped SQL migration
+php do resource Posts            # Scaffold migration, model, controller & view together
+php do test                      # Run all test suites in tests/*_test.php
 ```
+
+---
+
+## AI-Ready Prototyping
+
+S-PHP 3 is built to be an effortless target for AI coding agents (Claude Code, Cursor, Codex, Antigravity, Windsurf):
+
+- **`AGENTS.md` / `CLAUDE.md`** — Ships in the repo root with exact APIs, prototype recipes, and anti-Laravel-hallucination rules.
+- **Zero-config SQLite + `MAIL_MAILER=log`** — Agents can scaffold, migrate, test (`php do test`), and boot (`php do up --plain`) with zero external services.
+- **LLM Docs** — Point any AI tool at `https://docs-delta-amber.vercel.app/llms.txt` or `/llms-full.txt`.
 
 ---
 
@@ -237,11 +249,8 @@ COMPOSE_PROFILES=pgsql docker compose up --build
 ## Running Tests & Benchmarks
 
 ```bash
-php tests/framework_test.php
-php tests/core_security_test.php
-php tests/queue_test.php
-php tests/dev_dashboard_test.php
-php tests/mail_test.php
+php do test                              # Run all tests/*_test.php suites
+php do test queue                        # Run filtered test suite
 php tests/benchmark_workers.php          # Real SendWelcomeMail throughput & concurrency benchmark
 php tests/benchmark_workers.php --live 50 # Enqueue 50 jobs into app DB to watch live in `php do up`
 ```

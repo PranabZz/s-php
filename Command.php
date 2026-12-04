@@ -28,13 +28,13 @@ class Command
     private array $fileCommands = [
         'views' => [
             'path' => 'app/views/{name}.php',
-            'template' => '<!-- View File: {basename} -->',
+            'template' => "@layout('main', ['title' => '{title}'])\n\n<body class=\"bg-surface-light dark:bg-surface-dark text-neutral-900 dark:text-neutral-100 min-h-screen font-sans\">\n    <main class=\"max-w-4xl mx-auto px-6 py-10\">\n        <h1 class=\"text-2xl font-semibold mb-4\">{title}</h1>\n    </main>\n    @component('toaster')\n</body>\n</html>\n",
             'type' => null,
             'namespace' => null
         ],
         'migration' => [
             'path' => 'app/Database/{date}_{name}.sql',
-            'template' => '--Your sql code',
+            'template' => "-- Migration: {basename}\n",
             'type' => null,
             'namespace' => null
         ],
@@ -108,6 +108,16 @@ class Command
 
         if ($type === 'queue:flush') {
             $this->flushFailedJobs();
+            return;
+        }
+
+        if ($type === 'resource') {
+            $this->createResource($name);
+            return;
+        }
+
+        if ($type === 'test') {
+            $this->runTests($name);
             return;
         }
 
@@ -254,6 +264,62 @@ class Command
         $this->showSuccess("Cleared {$count} failed job(s).");
     }
 
+    private function createResource(?string $name): void
+    {
+        if (empty($name)) {
+            $this->showError('Missing name parameter! Use: php do resource [Name]');
+            return;
+        }
+
+        $base = ucfirst(basename($name));
+        $table = $this->toSnakeCase($base);
+        $controller = str_ends_with($base, 'Controller') ? $base : "{$base}Controller";
+
+        $this->createFile('migration', "create_{$table}");
+        $this->createFile('model', $base);
+        $this->createFile('controller', $controller);
+        $this->createFile('views', "{$table}/index");
+
+        $this->showInfo("Next: edit the SQL migration, set \$fillables in app/Models/{$base}.php, run 'php do migrate', and register '/{$table}' in app/router/web.php.");
+    }
+
+    private function runTests(?string $filter = null): void
+    {
+        $files = glob(__DIR__ . '/tests/*_test.php') ?: [];
+        sort($files);
+
+        if ($filter !== null && $filter !== '') {
+            $files = array_values(array_filter($files, fn (string $f): bool => str_contains(basename($f), $filter)));
+        }
+
+        if (empty($files)) {
+            $this->showError('No matching test files found in tests/.');
+            exit(1);
+        }
+
+        $failed = 0;
+        foreach ($files as $file) {
+            $label = basename($file);
+            echo "=== {$label} ===\n";
+            passthru(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($file), $code);
+            if ($code !== 0) {
+                $failed++;
+            }
+        }
+
+        if ($failed > 0) {
+            $this->showError("{$failed} test suite(s) failed.");
+            exit(1);
+        }
+
+        $this->showSuccess('All ' . count($files) . ' test suite(s) passed.');
+    }
+
+    private function toSnakeCase(string $name): string
+    {
+        return strtolower((string) preg_replace('/(?<!^)[A-Z]/', '_$0', $name));
+    }
+
     /**
      * Run system command
      * 
@@ -307,7 +373,9 @@ class Command
         // Generate content based on type
         if ($type === 'views' || $type === 'migration') {
             $basename = basename($name);
-            $content = str_replace('{basename}', $basename, $config['template']);
+            $titleBase = ($basename === 'index' && dirname($name) !== '.') ? basename(dirname($name)) : $basename;
+            $title = ucwords(str_replace(['-', '_'], ' ', $titleBase));
+            $content = str_replace(['{basename}', '{title}'], [$basename, $title], $config['template']);
         } else {
             list($namespace, $className, $baseClassName, $baseClassFullName) = $this->resolveNamespace($name, $config);
             $content = $this->generateClassContent($namespace, $className, $baseClassName, $baseClassFullName, $config['type']);
@@ -379,6 +447,11 @@ class Command
             return "<?php\n\nnamespace {$namespace};\n\nclass {$className}\n{\n    public function handle(): mixed\n    {\n        return true;\n    }\n}\n";
         }
 
+        if ($type === 'Model') {
+            $table = $this->toSnakeCase($className);
+            return "<?php\n\nnamespace {$namespace};\n\nuse {$baseClassFullName};\n\nclass {$className} extends {$baseClassName}\n{\n    protected \$table = '{$table}';\n    protected \$fillables = [];\n}\n";
+        }
+
         $content = "<?php\n\nnamespace {$namespace};\n\n";
         $content .= "use {$baseClassFullName};\n\n";
         $content .= "/**\n * {$className} {$type}\n */\nclass {$className} extends {$baseClassName}\n{\n    // TODO: Implement {$type} functionality\n}\n";
@@ -416,6 +489,8 @@ class Command
         echo "🔹 php do middleware Name  → Create a middleware\n";
         echo "🔹 php do model Name       → Create a model\n";
         echo "🔹 php do job Name         → Create a job class (e.g., 'do job SendWelcomeMail')\n";
+        echo "🔹 php do resource Name    → Scaffold migration, model, controller & view together\n";
+        echo "🔹 php do test [filter]    → Run test suites in tests/*_test.php\n";
         echo "🔹 php do help             → Show this help menu\n";
         echo "🔹 php do migration Name   → Create a migration file\n";
     }
