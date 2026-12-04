@@ -8,9 +8,9 @@ class GuestMiddleware
 {
     public function handle(): mixed
     {
-        // Auth check pending new auth implementation
         if (Auth::check()) {
-            return redirect('/dashboard', ["message" => "You are already logged in."]);
+            redirect('/dashboard', ['info' => 'You are already logged in.']);
+            return null;
         }
 
         return true;

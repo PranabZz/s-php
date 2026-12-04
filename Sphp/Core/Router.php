@@ -2,143 +2,195 @@
 
 namespace Sphp\Core;
 
-use Sphp\Core\Response;
-use App\Middleware;
-
-/*
-    A Router class that supports routing to controller methods for GET and POST requests.
-*/
-
-/*
-    Adding Middleware to the routes to test weather to take the user to next route or redirect somewhere else
-*/
-
 class Router
 {
+    /** @var array<string, array<string, array{controller: string, method: string, middleware: array}>> */
+    private array $routes = [
+        'GET' => [],
+        'POST' => [],
+        'PUT' => [],
+        'PATCH' => [],
+        'DELETE' => [],
+    ];
 
-    // get routes is a list to collect all the routes that the user has created
-    private $getRoutes = [];
-    private $postRoutes = [];
+    private string $groupPrefix = '';
+    private array $groupMiddleware = [];
 
-    /*
-        $routes: endpoint
-        $controller: Controller we use to fetch some data
-        $method: method used from that controller
-    */
-
-    /*
-        [['/home'] => ['HomeController', 'index', 'Middleware']];
-    */
-
-    public function get($route, $controller, $method, $middelware = null)
+    public function get(string $route, string $controller, string $method, string|array|null $middleware = null): void
     {
-        // getRoutes will have the route stored as well has the controller and the method it is suposed to call
-        $this->getRoutes[$route] = ['controller' => $controller, 'method' => $method, 'middelware' => $middelware];
+        $this->addRoute('GET', $route, $controller, $method, $middleware);
     }
 
-    public function post($route, $controller, $method, $middelware = null)
+    public function post(string $route, string $controller, string $method, string|array|null $middleware = null): void
     {
-        $this->postRoutes[$route] = ['controller' => $controller, 'method' => $method, 'middelware' => $middelware];
+        $this->addRoute('POST', $route, $controller, $method, $middleware);
     }
 
-    public function dispatch()
+    public function put(string $route, string $controller, string $method, string|array|null $middleware = null): void
     {
-        // Dispatch all the endpoints declared by the user
-        $method = $_SERVER['REQUEST_METHOD'];  // GET, POST, etc.
-        $route = $_SERVER['REQUEST_URI'];     // Requested endpoint
+        $this->addRoute('PUT', $route, $controller, $method, $middleware);
+    }
 
-        // Removing any query from the URL
-        $route = strtok($route, '?');
+    public function patch(string $route, string $controller, string $method, string|array|null $middleware = null): void
+    {
+        $this->addRoute('PATCH', $route, $controller, $method, $middleware);
+    }
 
-        $matchedRoute = null;
+    public function delete(string $route, string $controller, string $method, string|array|null $middleware = null): void
+    {
+        $this->addRoute('DELETE', $route, $controller, $method, $middleware);
+    }
+
+    public function group(array $attributes, callable $callback): void
+    {
+        $prevPrefix = $this->groupPrefix;
+        $prevMiddleware = $this->groupMiddleware;
+
+        $prefix = '/' . trim((string) ($attributes['prefix'] ?? ''), '/');
+        if ($prefix !== '/') {
+            $this->groupPrefix = rtrim($prevPrefix, '/') . $prefix;
+        }
+
+        $mw = $attributes['middleware'] ?? [];
+        if (is_string($mw)) {
+            $mw = [$mw];
+        }
+        $this->groupMiddleware = array_merge($prevMiddleware, $mw);
+
+        try {
+            $callback($this);
+        } finally {
+            $this->groupPrefix = $prevPrefix;
+            $this->groupMiddleware = $prevMiddleware;
+        }
+    }
+
+    private function addRoute(string $httpMethod, string $route, string $controller, string $method, string|array|null $middleware): void
+    {
+        $fullPath = $this->groupPrefix !== ''
+            ? rtrim($this->groupPrefix, '/') . '/' . ltrim($route, '/')
+            : $route;
+        $fullPath = '/' . trim($fullPath, '/');
+        if ($fullPath === '') {
+            $fullPath = '/';
+        }
+
+        $mwList = $this->groupMiddleware;
+        if (is_string($middleware) && $middleware !== '') {
+            $mwList[] = $middleware;
+        } elseif (is_array($middleware)) {
+            $mwList = array_merge($mwList, $middleware);
+        }
+
+        $this->routes[$httpMethod][$fullPath] = [
+            'controller' => $controller,
+            'method' => $method,
+            'middleware' => $mwList,
+        ];
+    }
+
+    public function dispatch(): void
+    {
+        $method = Request::method();
+        $route = Request::path();
         $params = [];
 
-        // Match dynamic routes with placeholders like /edit/{id}
-        if ($method == 'GET') {
-            foreach ($this->getRoutes as $definedRoute => $config) {
-                $matchedRoute = $this->matchDynamicRoute($definedRoute, $route, $params);
-                if ($matchedRoute) {
-                    $currentUrl = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? "https" : "http");
-                    $currentUrl .= "://{$_SERVER['HTTP_HOST']}{$_SERVER['REQUEST_URI']}";
+        if ($method === 'OPTIONS' && str_starts_with($route, '/api')) {
+            header('Access-Control-Allow-Origin: *');
+            header('Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS');
+            header('Access-Control-Allow-Headers: Content-Type, Authorization');
+            http_response_code(204);
+            return;
+        }
+
+        $table = $this->routes[$method] ?? [];
+        foreach ($table as $definedRoute => $config) {
+            if ($this->matchDynamicRoute($definedRoute, $route, $params)) {
+                if ($method === 'GET') {
+                    $scheme = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on') ? 'https' : 'http';
+                    $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
+                    $currentUrl = "{$scheme}://{$host}" . ($_SERVER['REQUEST_URI'] ?? '/');
 
                     $_SESSION['previous_url'] = $_SESSION['current_url'] ?? '/';
                     $_SESSION['current_url'] = $currentUrl;
-                    $prev_url = $_SESSION['previous_url'] == $_SESSION['current_url'] ? "/" : $_SESSION['previous_url'];
-                    $this->handle_request($config, $params, $prev_url);
-                    return;
-                }
-            }
-        } elseif ($method == 'POST') {
-            foreach ($this->postRoutes as $definedRoute => $config) {
-                $matchedRoute = $this->matchDynamicRoute($definedRoute, $route, $params);
-                if ($matchedRoute) {
-                    // if (validateCsrfToken($_SESSION['csrf_token'])) {
-                        if (empty($_POST['content'])) {
-                            $_POST = sanitizeHtml($_POST);
+                } elseif (in_array($method, ['POST', 'PUT', 'PATCH', 'DELETE'], true) && !str_starts_with($route, '/api')) {
+                    $token = $_POST['csrf_token'] ?? Request::header('X-CSRF-Token', '');
+                    if (!validateCsrfToken($token)) {
+                        http_response_code(419);
+                        if (ErrorHandler::isJsonRequest()) {
+                            Response::response(419, 'Invalid CSRF token', 'error');
+                        } else {
+                            $back = $_SERVER['HTTP_REFERER'] ?? $_SESSION['previous_url'] ?? '/';
+                            redirect($back, ['error' => 'Session expired or invalid CSRF token. Please try again.']);
                         }
-                        $this->handle_request($config, $params);
                         return;
-                    // } else {
-                    //     throw new \Exception("Cannot verify CSRF token");
-                    // }
+                    }
                 }
+
+                $this->handle_request($config, $params);
+                return;
             }
         }
 
-        // If no route matches
         http_response_code(404);
+        if (str_starts_with($route, '/api') || ErrorHandler::isJsonRequest()) {
+            Response::response(404, 'Not Found', 'error');
+            return;
+        }
         View::render('404.html');
     }
 
-    private function matchDynamicRoute($definedRoute, $currentRoute, &$params)
+    private function matchDynamicRoute(string $definedRoute, string $currentRoute, array &$params): bool
     {
         $definedRoutePattern = preg_replace('/\{[a-zA-Z0-9_]+\}/', '([^/]+)', $definedRoute);
         $definedRoutePattern = str_replace('/', '\/', $definedRoutePattern);
 
         if (preg_match('/^' . $definedRoutePattern . '$/', $currentRoute, $matches)) {
-            array_shift($matches); // Remove full match from $matches
-            $params = $matches;    // Remaining matches are the parameters
+            array_shift($matches);
+            $params = $matches;
             return true;
         }
 
         return false;
     }
 
-    private function handle_request($route, $params = [], $previous_url = '/')
+    private function handle_request(array $route, array $params = []): void
     {
-        // Middleware handling
-        $middleware = $route['middelware'];
-        if ($middleware) {
-            $response_from_middleware = $this->handleMiddleware($middleware);
-            if (is_bool($response_from_middleware)) {
-                if (!$response_from_middleware) {
+        foreach ($route['middleware'] ?? [] as $middleware) {
+            $result = $this->handleMiddleware($middleware);
+            if ($result === false) {
+                http_response_code(403);
+                if (ErrorHandler::isJsonRequest()) {
+                    Response::response(403, 'Forbidden', 'error');
+                } else {
                     View::render('403.html');
-                    exit;
                 }
-            } else {
-                redirect($previous_url);
+                return;
+            }
+            if ($result !== true) {
+                return;
             }
         }
 
         $this->callController($route, $params);
     }
 
-
-    private function handleMiddleware($middelware)
+    private function handleMiddleware(string $middleware): mixed
     {
-        if (class_exists($middelware)) {
-            $middleware_object = new $middelware();
-            if (method_exists($middleware_object, 'handle')) {
-                return $middleware_object->handle();
-            } else {
-                return Response::response('500', 'Internal server Error, No Middleware Method exisit');
+        if (class_exists($middleware)) {
+            $middlewareObject = new $middleware();
+            if (method_exists($middlewareObject, 'handle')) {
+                return $middlewareObject->handle();
             }
-        } else {
-            return Response::response('500', 'Internal server Error, No Middleware Class exisit');
+            Response::response(500, 'Internal Server Error: Middleware handle() method does not exist');
+            return null;
         }
+
+        Response::response(500, 'Internal Server Error: Middleware class does not exist');
+        return null;
     }
 
-    private function callController($route, $params = [])
+    private function callController(array $route, array $params = []): void
     {
         $controllerName = $route['controller'];
         $methodName = $route['method'];
@@ -146,14 +198,14 @@ class Router
         if (class_exists($controllerName)) {
             $controller = new $controllerName();
             if (method_exists($controller, $methodName)) {
-                // Pass parameters to the controller method
                 call_user_func_array([$controller, $methodName], $params);
             } else {
-                echo "Method $methodName not found in $controllerName.";
+                http_response_code(500);
+                echo "Method {$methodName} not found in {$controllerName}.";
             }
         } else {
-            echo "Controller $controllerName not found.";
+            http_response_code(500);
+            echo "Controller {$controllerName} not found.";
         }
     }
-
 }

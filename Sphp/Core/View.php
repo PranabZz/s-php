@@ -13,8 +13,9 @@ class View
       // Load file content
       $content = file_get_contents($viewPath);
 
-      $content = preg_replace_callback("/@layout\('([^']+)'(?:\s*,\s*(\[.*?\]))?\)/", function ($matches) use ($baseViewDir) {
+      $content = preg_replace_callback("/@layout\('([^']+)'(?:\s*,\s*(\[.*?\]))?\)/", function ($matches) use ($baseViewDir, $data) {
         $layoutPath = $baseViewDir . 'layout/' . $matches[1] . '.php';
+        extract($data);
         $variables = isset($matches[2]) ? eval ('return ' . $matches[2] . ';') : [];
 
         if (file_exists($layoutPath)) {
@@ -26,22 +27,15 @@ class View
         return "<!-- Layout '{$matches[1]}' not found -->";
       }, $content);
 
-      $content = preg_replace_callback("/@component\('([^']+)'(?:\s*,\s*(\$[\w]+))?\)/", function ($matches) use ($data, $baseViewDir) {
-        $componentPath = $baseViewDir . 'components/' . $matches[1] . '.php';
-        $variables = [];
-
-        if (isset($matches[2]) && isset($data[substr($matches[2], 1)])) {
-          $variables = $data[substr($matches[2], 1)];
-        }
-
-        if (file_exists($componentPath)) {
-          ob_start();
-          extract($variables);
-          include $componentPath;
-          return ob_get_clean();
-        }
-        return "<!-- Component '{$matches[1]}' not found -->";
-      }, $content);
+      $content = preg_replace_callback(
+        "/@component\(\s*'([^']+)'(?:\s*,\s*((?:[^()]+|\((?-1)\))*))?\s*\)/s",
+        function ($matches) {
+          $name = var_export($matches[1], true);
+          $props = isset($matches[2]) && trim($matches[2]) !== '' ? trim($matches[2]) : '[]';
+          return "<?php echo component({$name}, {$props}); ?>";
+        },
+        $content
+      );
 
 
       // Evaluate the resulting PHP content

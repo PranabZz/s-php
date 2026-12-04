@@ -3,7 +3,6 @@ node_modules
 vendor
 .vscode
 .data
-/app/services/jobs.json
-/app/Services/jobs.json
 *.sqlite
 *.sqlite-journal
+public/storage/logs/*.log

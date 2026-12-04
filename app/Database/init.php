@@ -70,7 +70,41 @@ function adaptSqlForDriver(string $sql, string $driver): string
     return $sql;
 }
 
-function setupDatabaseFromSqlFiles($sqlDir) {
+function dropAllTables(Database $db, string $driver): void
+{
+    $driver = strtolower($driver);
+
+    if ($driver === 'sqlite') {
+        $db->connection->exec('PRAGMA foreign_keys = OFF;');
+        $items = $db->connection->query("SELECT type, name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%'")->fetchAll(\PDO::FETCH_ASSOC);
+        foreach ($items as $item) {
+            $db->connection->exec("DROP " . strtoupper($item['type']) . " IF EXISTS \"{$item['name']}\"");
+        }
+        $db->connection->exec('PRAGMA foreign_keys = ON;');
+    } elseif ($driver === 'pgsql' || $driver === 'postgres' || $driver === 'postgresql') {
+        $tables = $db->connection->query("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")->fetchAll(\PDO::FETCH_COLUMN);
+        foreach ($tables as $table) {
+            $db->connection->exec("DROP TABLE IF EXISTS \"{$table}\" CASCADE");
+        }
+        $views = $db->connection->query("SELECT viewname FROM pg_views WHERE schemaname = 'public'")->fetchAll(\PDO::FETCH_COLUMN);
+        foreach ($views as $view) {
+            $db->connection->exec("DROP VIEW IF EXISTS \"{$view}\" CASCADE");
+        }
+    } else {
+        $db->connection->exec('SET FOREIGN_KEY_CHECKS = 0;');
+        $tables = $db->connection->query("SHOW FULL TABLES WHERE Table_type = 'BASE TABLE'")->fetchAll(\PDO::FETCH_NUM);
+        foreach ($tables as $row) {
+            $db->connection->exec("DROP TABLE IF EXISTS `{$row[0]}`");
+        }
+        $views = $db->connection->query("SHOW FULL TABLES WHERE Table_type = 'VIEW'")->fetchAll(\PDO::FETCH_NUM);
+        foreach ($views as $row) {
+            $db->connection->exec("DROP VIEW IF EXISTS `{$row[0]}`");
+        }
+        $db->connection->exec('SET FOREIGN_KEY_CHECKS = 1;');
+    }
+}
+
+function setupDatabaseFromSqlFiles($sqlDir, bool $fresh = false) {
     try {
         $config = require __DIR__ . '/../config/config.php';
         $driver = strtolower($config['connection'] ?? env('DB_CONNECTION', 'sqlite'));
@@ -84,6 +118,12 @@ function setupDatabaseFromSqlFiles($sqlDir) {
         }
 
         $db = new Database($config);
+
+        if ($fresh) {
+            echo "Dropping all tables for [{$driver}]...\n";
+            dropAllTables($db, $driver);
+            echo "All tables dropped successfully.\n";
+        }
 
         if ($driver === 'sqlite') {
             $createMigrationsSql = "
@@ -162,11 +202,12 @@ function setupDatabaseFromSqlFiles($sqlDir) {
         }
 
         echo "Database migration complete for [{$driver}].\n";
-    } catch (\PDOException $e) {
+    } catch (\Throwable $e) {
         echo "Error: " . $e->getMessage() . "\n";
         exit(1);
     }
 }
 
 $sqlDir = __DIR__;
-setupDatabaseFromSqlFiles($sqlDir);
+$fresh = in_array('--fresh', $argv ?? []) || in_array('fresh', $argv ?? []);
+setupDatabaseFromSqlFiles($sqlDir, $fresh);

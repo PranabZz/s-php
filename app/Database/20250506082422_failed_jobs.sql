@@ -1,0 +1,8 @@
+CREATE TABLE failed_jobs (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  connection VARCHAR(255) NULL,
+  queue VARCHAR(255) NOT NULL DEFAULT 'default',
+  payload TEXT NOT NULL,
+  exception TEXT NOT NULL,
+  failed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);

@@ -25,4 +25,16 @@ class HomeController extends ApiController
         View::render('welcome.php');
     }
 
+    public function welcome()
+    {
+        $this->successResponse('Welcome to S-PHP API');
+    }
+
+    public function health()
+    {
+        $this->jsonResponse([
+            'status' => 'ok',
+            'timestamp' => date('c'),
+        ]);
+    }
 }

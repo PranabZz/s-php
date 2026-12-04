@@ -2,6 +2,9 @@
 
 namespace App\Controllers\Authentication;
 
+use App\Controllers\Authentication\VerificationController;
+use App\Jobs\SendVerificationMail;
+use App\Jobs\SendWelcomeMail;
 use App\Models\Users;
 use Sphp\Core\ApiController;
 use Sphp\Core\Request;
@@ -33,6 +36,9 @@ class RegisterController extends ApiController
         $user = Users::findByEmail($email);
 
         if ($user) {
+            dispatch(new SendWelcomeMail($user['email'], $user['name'] ?? ''));
+            $verifyUrl = VerificationController::buildSignedUrl((int) $user['id'], (string) $user['email']);
+            dispatch(new SendVerificationMail((string) $user['email'], $verifyUrl, (string) ($user['name'] ?? '')));
             Auth::login($user);
             return redirect('dashboard', ['success' => 'User registered successfully']);
         } else {

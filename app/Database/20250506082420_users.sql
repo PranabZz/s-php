@@ -4,5 +4,6 @@ CREATE TABLE users (
   email VARCHAR(100) NOT NULL UNIQUE,
   password VARCHAR(255) NOT NULL,
   verified TINYINT(1) DEFAULT 0,   -- 0 = not verified, 1 = verified
+  role VARCHAR(100) NULL DEFAULT 'user',
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );

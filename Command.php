@@ -14,9 +14,9 @@ class Command
      * @var array<string, string>
      */
     private array $commands = [
-        'up' => 'cd public && php -S localhost:8000',
-        'work' => 'php ' . __DIR__ . '/app/Services/work',
-        'migrate' => 'php ' . __DIR__ . '/app/Database/init.php'
+        'migrate' => 'php ' . __DIR__ . '/app/Database/init.php',
+        'migrate:fresh' => 'php ' . __DIR__ . '/app/Database/init.php --fresh',
+        'fresh' => 'php ' . __DIR__ . '/app/Database/init.php --fresh'
     ];
 
 
@@ -42,19 +42,25 @@ class Command
             'path' => 'app/Controllers/{name}.php',
             'type' => 'Controller',
             'namespace' => 'App\\Controllers',
-            'baseClass' => 'Sphp\\Controllers\\Controller'
+            'baseClass' => 'Sphp\\Core\\Controller'
         ],
         'middleware' => [
             'path' => 'app/Middleware/{name}.php',
             'type' => 'Middleware',
             'namespace' => 'App\\Middleware',
-            'baseClass' => 'Sphp\\Middleware\\Middleware'
+            'baseClass' => null
         ],
         'model' => [
             'path' => 'app/Models/{name}.php',
             'type' => 'Model',
             'namespace' => 'App\\Models',
             'baseClass' => 'Sphp\\Core\\Models'
+        ],
+        'job' => [
+            'path' => 'app/Jobs/{name}.php',
+            'type' => 'Job',
+            'namespace' => 'App\\Jobs',
+            'baseClass' => 'Sphp\\Queue\\JobInterface'
         ]
     ];
 
@@ -80,6 +86,36 @@ class Command
             return;
         }
 
+        if ($type === 'up') {
+            $this->runDevDashboard(array_slice($parts, 1));
+            return;
+        }
+
+        if ($type === 'work') {
+            $this->runWorker(array_slice($parts, 1));
+            return;
+        }
+
+        if ($type === 'queue:failed') {
+            $this->listFailedJobs();
+            return;
+        }
+
+        if ($type === 'queue:retry') {
+            $this->retryFailedJobs($name);
+            return;
+        }
+
+        if ($type === 'queue:flush') {
+            $this->flushFailedJobs();
+            return;
+        }
+
+        if ($type === 'migrate' && $name === 'fresh') {
+            $this->runCommand('migrate:fresh');
+            return;
+        }
+
         if (isset($this->commands[$type])) {
             $this->runCommand($type);
             return;
@@ -91,6 +127,131 @@ class Command
         }
 
         $this->showError("Command not found. Type 'php do help' to see available commands.");
+    }
+
+    private function parseOptions(array $args, array $defaults): array
+    {
+        foreach ($args as $arg) {
+            if (!str_starts_with($arg, '--')) {
+                continue;
+            }
+            $raw = substr($arg, 2);
+            if (str_contains($raw, '=')) {
+                [$key, $val] = explode('=', $raw, 2);
+                if (array_key_exists($key, $defaults) && !is_bool($defaults[$key])) {
+                    $defaults[$key] = is_int($defaults[$key]) ? (int) $val : $val;
+                }
+            } elseif (array_key_exists($raw, $defaults) && is_bool($defaults[$raw])) {
+                $defaults[$raw] = true;
+            }
+        }
+        return $defaults;
+    }
+
+    private function runDevDashboard(array $args): void
+    {
+        $options = $this->parseOptions($args, [
+            'host' => '127.0.0.1',
+            'port' => (int) env('APP_PORT', 8000),
+            'queue' => 'default',
+            'tries' => 3,
+            'sleep' => 2,
+            'plain' => false,
+        ]);
+
+        $db = null;
+        try {
+            $db = app('db');
+        } catch (\Throwable) {
+        }
+
+        $dashboard = new \Sphp\Cli\DevDashboard(
+            rootDir: __DIR__,
+            db: $db,
+            host: $options['host'],
+            port: $options['port'] > 0 ? $options['port'] : 8000,
+            queue: $options['queue'],
+            tries: $options['tries'],
+            sleep: $options['sleep'],
+            plain: $options['plain'],
+        );
+        $dashboard->run();
+    }
+
+    private function runWorker(array $args): void
+    {
+        $options = $this->parseOptions($args, [
+            'queue' => 'default',
+            'tries' => 3,
+            'sleep' => 2,
+            'backoff' => 5,
+            'retry-after' => 90,
+            'once' => false,
+            'stop-when-empty' => false,
+        ]);
+
+        $worker = new \Sphp\Queue\Worker(app('db'));
+        $worker->run(
+            queue: $options['queue'],
+            maxTries: $options['tries'],
+            sleep: $options['sleep'],
+            backoff: $options['backoff'],
+            retryAfter: $options['retry-after'],
+            once: $options['once'],
+            stopWhenEmpty: $options['stop-when-empty'],
+        );
+    }
+
+    private function listFailedJobs(): void
+    {
+        $jobs = (new \Sphp\Queue\JobModel(app('db')))->listFailed();
+        if (empty($jobs)) {
+            $this->showInfo('No failed jobs found.');
+            return;
+        }
+
+        foreach ($jobs as $row) {
+            $decoded = json_decode((string) ($row['payload'] ?? ''), true);
+            $jobClass = is_array($decoded) ? ($decoded['job'] ?? 'Unknown') : 'Invalid JSON';
+            $firstErr = strtok((string) ($row['exception'] ?? ''), "\n") ?: '';
+            echo sprintf(
+                "#%-4s [%s] %s (%s)\n      %s\n",
+                $row['id'],
+                $row['queue'] ?? 'default',
+                $jobClass,
+                $row['failed_at'] ?? '',
+                $firstErr
+            );
+        }
+    }
+
+    private function retryFailedJobs(?string $target): void
+    {
+        if ($target === null || $target === '') {
+            $this->showError('Usage: php do queue:retry [id|all]');
+            return;
+        }
+
+        $model = new \Sphp\Queue\JobModel(app('db'));
+        $id = strtolower($target) === 'all' ? null : (int) $target;
+        if ($id !== null && $id <= 0) {
+            $this->showError('Provide a valid numeric job ID or "all".');
+            return;
+        }
+
+        $count = $model->retryFailed($id);
+        if ($count === 0) {
+            $this->showInfo('No matching failed jobs to retry.');
+            return;
+        }
+
+        $this->showSuccess("Re-queued {$count} failed job(s).");
+    }
+
+    private function flushFailedJobs(): void
+    {
+        $count = (new \Sphp\Queue\JobModel(app('db')))->flushFailed();
+        $this->showSuccess("Cleared {$count} failed job(s).");
     }
 
     /**
@@ -186,9 +347,12 @@ class Command
             $namespace .= '\\' . $subNamespace;
         }
         // Get base class information
-        $baseClassFullName = $config['baseClass'];
-        $baseClassParts = explode('\\', $baseClassFullName);
-        $baseClassName = end($baseClassParts);
+        $baseClassFullName = $config['baseClass'] ?? null;
+        $baseClassName = null;
+        if ($baseClassFullName) {
+            $baseClassParts = explode('\\', $baseClassFullName);
+            $baseClassName = end($baseClassParts);
+        }
         return [$namespace, $className, $baseClassName, $baseClassFullName];
     }
 
@@ -197,13 +361,24 @@ class Command
      * 
      * @param string $namespace Namespace for the class
      * @param string $className Class name
-     * @param string $baseClassName Parent class name (short)
-     * @param string $baseClassFullName Parent class full name with namespace
+     * @param string|null $baseClassName Parent class name (short)
+     * @param string|null $baseClassFullName Parent class full name with namespace
      * @param string $type Class type
      * @return string Generated class content
      */
-    private function generateClassContent(string $namespace, string $className, string $baseClassName, string $baseClassFullName, string $type): string
+    private function generateClassContent(string $namespace, string $className, ?string $baseClassName, ?string $baseClassFullName, string $type): string
     {
+        if ($type === 'Job') {
+            $content = "<?php\n\nnamespace {$namespace};\n\n";
+            $content .= "use {$baseClassFullName};\n\n";
+            $content .= "class {$className} implements {$baseClassName}\n{\n    public function __construct()\n    {\n    }\n\n    public function handle(): void\n    {\n        // TODO: Implement job logic\n    }\n}\n";
+            return $content;
+        }
+
+        if ($type === 'Middleware') {
+            return "<?php\n\nnamespace {$namespace};\n\nclass {$className}\n{\n    public function handle(): mixed\n    {\n        return true;\n    }\n}\n";
+        }
+
         $content = "<?php\n\nnamespace {$namespace};\n\n";
         $content .= "use {$baseClassFullName};\n\n";
         $content .= "/**\n * {$className} {$type}\n */\nclass {$className} extends {$baseClassName}\n{\n    // TODO: Implement {$type} functionality\n}\n";
@@ -229,12 +404,18 @@ class Command
     private function showHelp(): void
     {
         echo "📌 Available Commands:\n";
-        echo "🔹 php do up               → Start PHP built-in server (localhost:8000)\n";
-        echo "🔹 php do work             → Run job worker\n";
+        echo "🔹 php do up               → Start dev dashboard: server, queue, logs, usage (--port=8000 --queue=default --plain)\n";
+        echo "🔹 php do work             → Run job worker (--queue=default --tries=3 --sleep=2 --backoff=5 --once --stop-when-empty)\n";
+        echo "🔹 php do queue:failed     → List failed jobs\n";
+        echo "🔹 php do queue:retry id   → Retry a failed job (or 'all')\n";
+        echo "🔹 php do queue:flush      → Delete all failed jobs\n";
+        echo "🔹 php do migrate          → Run database migrations\n";
+        echo "🔹 php do migrate:fresh    → Drop all tables and re-run all migrations\n";
         echo "🔹 php do views path       → Create a view file (e.g., 'do views home/index')\n";
         echo "🔹 php do controller Name  → Create a controller (e.g., 'do controller User' or 'do controller Admin/User')\n";
         echo "🔹 php do middleware Name  → Create a middleware\n";
         echo "🔹 php do model Name       → Create a model\n";
+        echo "🔹 php do job Name         → Create a job class (e.g., 'do job SendWelcomeMail')\n";
         echo "🔹 php do help             → Show this help menu\n";
         echo "🔹 php do migration Name   → Create a migration file\n";
     }

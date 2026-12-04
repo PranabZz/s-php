@@ -86,6 +86,6 @@ class Database
 
     $statement->execute($params);
 
-    return $statement->fetchAll(\PDO::FETCH_ASSOC);
+    return $statement->columnCount() > 0 ? $statement->fetchAll(\PDO::FETCH_ASSOC) : [];
   }
 }

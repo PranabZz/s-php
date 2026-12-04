@@ -54,29 +54,24 @@ class ApiController extends Controller
    
     protected function getBearerToken(): ?string
     {
-        $headers = getallheaders();
-        $authHeader = $headers['Authorization'] ?? '';
-
-        if (preg_match('/Bearer\s+(.+)/', $authHeader, $matches)) {
-            return $matches[1];
-        }
-
-        return null;
+        return Request::bearerToken();
     }
 
-   
-    protected function authenticate(): void
+    protected function authenticate(): array
     {
         $this->setCorsHeaders();
 
         $token = $this->getBearerToken();
-
         if (!$token) {
-            $this->errorResponse("No token provided", 401);
+            $this->errorResponse('No bearer token provided', 401);
         }
 
-        // Auth service removed pending new auth implementation
-        $this->errorResponse("Authentication service is currently not configured", 501);
+        $verified = (new \Sphp\Auth\PersonalAccessToken($this->db))->verify($token);
+        if (!$verified) {
+            $this->errorResponse('Invalid or expired token', 401);
+        }
+
+        return $verified['user'];
     }
 
   

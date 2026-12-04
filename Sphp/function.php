@@ -12,7 +12,8 @@ require_once __DIR__ . '/Core/ErrorHandler.php';
 
 function asset($path)
 {
-    return '/public/' . ltrim($path, '/');
+    $prefix = (php_sapi_name() === 'cli-server') ? '/' : '/public/';
+    return $prefix . ltrim($path, '/');
 }
 
 
@@ -71,7 +72,10 @@ function csrf()
 
 function validateCsrfToken($token)
 {
-    return isset($_SESSION['csrf_token']) && hash_equals($_SESSION['csrf_token'], $token);
+    return is_string($token)
+        && $token !== ''
+        && isset($_SESSION['csrf_token'])
+        && hash_equals($_SESSION['csrf_token'], $token);
 }
 
 function redirect($url, $message = "")
@@ -123,9 +127,11 @@ function loadEnv($filePath)
             }
         }
 
-        $_ENV[$key] = $value;
-        $_SERVER[$key] = $value;
-        putenv("$key=$value");
+        if (getenv($key) === false && !array_key_exists($key, $_ENV)) {
+            $_ENV[$key] = $value;
+            $_SERVER[$key] = $value;
+            putenv("$key=$value");
+        }
     }
 
     $loaded[$filePath] = true;
@@ -182,6 +188,34 @@ if (!function_exists('app')) {
     }
 }
 
+
+if (!function_exists('component')) {
+    function component(string $_componentName, array $_componentProps = []): string
+    {
+        $_componentPath = __DIR__ . '/../app/views/components/' . ltrim($_componentName, '/') . '.php';
+        if (!file_exists($_componentPath)) {
+            return "<!-- Component '{$_componentName}' not found -->";
+        }
+        ob_start();
+        extract($_componentProps, EXTR_SKIP);
+        include $_componentPath;
+        return (string) ob_get_clean();
+    }
+}
+
+if (!function_exists('cache')) {
+    function cache(): \Sphp\Cache\Cache
+    {
+        return new \Sphp\Cache\Cache();
+    }
+}
+
+if (!function_exists('dispatch')) {
+    function dispatch(\Sphp\Queue\JobInterface $job, string $queue = 'default', int $delay = 0): void
+    {
+        \Sphp\Queue\Queue::push($job, $queue, $delay);
+    }
+}
 
 function dd($arr)
 {

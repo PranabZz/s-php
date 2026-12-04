@@ -21,7 +21,7 @@ class ErrorHandler
         }
 
         // Start output buffering so we can clear half-rendered content on error
-        if (ob_get_level() === 0) {
+        if (php_sapi_name() !== "cli" && ob_get_level() === 0) {
             ob_start();
         }
 

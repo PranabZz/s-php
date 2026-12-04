@@ -10,7 +10,7 @@ use Utopia\Auth\Hashes\Bcrypt;
 class Users extends Models
 {
     protected $table = "users";
-    protected $fillables = ['email', 'name', 'password', 'verified'];
+    protected $fillables = ['email', 'name', 'password', 'verified', 'role'];
 
 
     public static function findByEmail($email)
